@@ -9,6 +9,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import f1_score, accuracy_score, confusion_matrix, ConfusionMatrixDisplay
+from sklearn.linear_model import LogisticRegression
 
 st.set_page_config(page_title="Pipeline Wine", layout="wide")
 st.title("🍷 Pipeline de classification : jeu Wine")
@@ -49,26 +50,32 @@ st.write(
 st.header("3. Comparaison de modèles (validation croisée 5 plis)")
 
 
+
 @st.cache_resource
 def entrainer(X_tr, y_tr, seed):
     cv = StratifiedKFold(5, shuffle=True, random_state=seed)
     knn = Pipeline([("sc", StandardScaler()), ("m", KNeighborsClassifier())])
     rf = Pipeline([("m", RandomForestClassifier(random_state=seed))])
+    lr = Pipeline([("sc", StandardScaler()), ("m", LogisticRegression(max_iter=1000))])
     g_knn = GridSearchCV(knn, {"m__n_neighbors": list(range(1, 22, 2))},
                          cv=cv, scoring="f1_macro").fit(X_tr, y_tr)
     g_rf = GridSearchCV(rf, {"m__max_depth": [2, 3, 5, 8, None]},
                         cv=cv, scoring="f1_macro").fit(X_tr, y_tr)
-    return g_knn, g_rf
+    g_lr = GridSearchCV(lr, {"m__C": [0.01, 0.1, 1, 10, 100]},
+                        cv=cv, scoring="f1_macro").fit(X_tr, y_tr)
+    return g_knn, g_rf, g_lr
 
 
-g_knn, g_rf = entrainer(X_tr, y_tr, int(seed))
+g_knn, g_rf, g_lr = entrainer(X_tr, y_tr, int(seed))
 
 res = pd.DataFrame({
-    "Modèle": ["k-NN (standardisé)", "Random Forest"],
-    "Hyperparamètre réglé": ["n_neighbors", "max_depth"],
+    "Modèle": ["k-NN (standardisé)", "Random Forest", "Régression logistique (standardisée)"],
+    "Hyperparamètre réglé": ["n_neighbors", "max_depth", "C"],
     "Meilleure valeur": [g_knn.best_params_["m__n_neighbors"],
-                         g_rf.best_params_["m__max_depth"]],
-    "F1 macro (CV)": [round(g_knn.best_score_, 3), round(g_rf.best_score_, 3)],
+                         g_rf.best_params_["m__max_depth"],
+                         g_lr.best_params_["m__C"]],
+    "F1 macro (CV)": [round(g_knn.best_score_, 3), round(g_rf.best_score_, 3),
+                      round(g_lr.best_score_, 3)],
 })
 st.table(res)
 
@@ -82,8 +89,13 @@ st.pyplot(fig)
 
 # ---------- 4. Évaluation finale ----------
 st.header("4. Évaluation finale sur le test")
-choix = st.radio("Modèle évalué", ["k-NN (standardisé)", "Random Forest"], horizontal=True)
-best = g_knn.best_estimator_ if choix.startswith("k-NN") else g_rf.best_estimator_
+modeles = {
+    "k-NN (standardisé)": g_knn,
+    "Random Forest": g_rf,
+    "Régression logistique (standardisée)": g_lr,
+}
+choix = st.radio("Modèle évalué", list(modeles), horizontal=True)
+best = modeles[choix].best_estimator_
 p = best.predict(X_te)
 
 m1, m2 = st.columns(2)
@@ -108,8 +120,9 @@ manquante, donc pas d'imputation.
 déséquilibrées et le jeu est petit (178 vins). Le test n'est utilisé qu'une seule fois,
 à la fin.
 
-**Modèles.** k-NN (simple, sensible à l'échelle, hyperparamètre *k*) face à une Random
-Forest (robuste, sans besoin de standardisation, hyperparamètre *max_depth*). Les
+**Modèles.** k-NN (simple, sensible à l'échelle, hyperparamètre *k*), Random Forest (robuste, sans besoin
+de standardisation, *max_depth*) et régression logistique (modèle linéaire, rapide et
+interprétable, régularisation *C*). Les
 hyperparamètres sont réglés par validation croisée stratifiée à 5 plis, sur
 l'entraînement uniquement.
 Au test, k-NN et Random Forest obtiennent le même F1 macro (0,956) : avec seulement 45 vins
